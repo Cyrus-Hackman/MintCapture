@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0
+
+- Add interactive portion screenshot selection (`Select Portion` / `Ctrl+Shift+A`) and configurable screenshot targets.
+- Support output format hints in capture and improve recording state management.
+- Improve region selection, Wayland screenshot handling, processing dialog cancellation, and annotation selection preservation.
+- Improve recording library cache pruning and expand unit test coverage.
+
 ## 0.4.0
 
 - Detect truncated final recording segments and quarantine corrupt trailing data without dropping timed-out segments.

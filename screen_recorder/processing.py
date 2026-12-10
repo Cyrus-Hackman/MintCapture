@@ -47,6 +47,20 @@ def _progress_args(ffmpeg: str) -> list[str]:
     return [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-n"]
 
 
+def _reencode_args(output_format: str, quality: str) -> list[str]:
+    if output_format == "webm":
+        return [
+            "-c:v", "libvpx-vp9", "-crf", WEBM_CRF.get(quality, "36"), "-b:v", "0",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p",
+            "-c:a", "libopus",
+        ]
+    return [
+        "-c:v", "libx264", *QUALITY_ARGS.get(quality, QUALITY_ARGS["High"]),
+        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p",
+        "-c:a", "aac",
+    ]
+
+
 def build_trim_args(
     ffmpeg: str,
     source: Path,
@@ -56,17 +70,16 @@ def build_trim_args(
     fast: bool,
     quality: str = "High",
 ) -> list[str]:
+    start = start.strip()
+    end = end.strip()
     start_ms, end_ms = validate_trim_times(start, end, None)
     duration = _ms_to_timestamp(end_ms - start_ms)
     args = _progress_args(ffmpeg) + ["-ss", start, "-i", str(source), "-t", duration]
     if fast:
         args += ["-c", "copy"]
     else:
-        args += [
-            "-c:v", "libx264", *QUALITY_ARGS.get(quality, QUALITY_ARGS["High"]),
-            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p",
-            "-c:a", "aac",
-        ]
+        output_format = "webm" if output.suffix.lower() == ".webm" else "mp4"
+        args += _reencode_args(output_format, quality)
     args.append(str(output))
     return args
 
@@ -84,6 +97,8 @@ def build_gif_args(
         raise ValueError("GIF width must be 480, 640, 800, or original.")
     if fps not in {10, 15, 24}:
         raise ValueError("GIF frame rate must be 10, 15, or 24 FPS.")
+    start = start.strip()
+    end = end.strip()
     args = _progress_args(ffmpeg)
     if start and end:
         start_ms, end_ms = validate_trim_times(start, end, None)
@@ -114,19 +129,7 @@ def build_compress_args(
 ) -> list[str]:
     if output_format not in {"mp4", "webm"}:
         raise ValueError("Compressed output format must be MP4 or WebM.")
-    args = _progress_args(ffmpeg) + ["-i", str(source)]
-    if output_format == "webm":
-        args += [
-            "-c:v", "libvpx-vp9", "-crf", WEBM_CRF.get(quality, "36"), "-b:v", "0",
-            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p",
-            "-c:a", "libopus",
-        ]
-    else:
-        args += [
-            "-c:v", "libx264", *QUALITY_ARGS.get(quality, QUALITY_ARGS["High"]),
-            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p",
-            "-c:a", "aac",
-        ]
+    args = _progress_args(ffmpeg) + ["-i", str(source)] + _reencode_args(output_format, quality)
     args.append(str(output))
     return args
 

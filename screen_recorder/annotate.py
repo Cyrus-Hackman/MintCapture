@@ -272,7 +272,7 @@ class AnnotationEditor(QDialog):
 
     def eventFilter(self, watched: QWidget, event: object) -> bool:
         if watched is self.view.viewport() and event.type() == event.Type.MouseButtonPress:
-            if self.tool.currentText() == "Select":
+            if event.button() != Qt.MouseButton.LeftButton or self.tool.currentText() == "Select":
                 return super().eventFilter(watched, event)
             position = self.view.mapToScene(event.position().toPoint())
             if self.tool.currentText() == "Text":
@@ -289,7 +289,7 @@ class AnnotationEditor(QDialog):
                 if self._draw_path is not None:
                     self._draw_path.lineTo(self.view.mapToScene(event.position().toPoint()))
                 return True
-            if event.type() == event.Type.MouseButtonRelease:
+            if event.type() == event.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
                 end = self.view.mapToScene(event.position().toPoint())
                 kind = {
                     "Arrow": "arrow", "Rectangle": "rectangle", "Ellipse": "ellipse",

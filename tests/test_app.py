@@ -334,6 +334,38 @@ class AppTests(unittest.TestCase):
             window.close()
             window._library_workers.waitForDone()
 
+    def test_repeated_screenshot_trigger_ignores_overlapping_pending_capture(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("screen_recorder.settings.QStandardPaths.writableLocation", return_value=directory), \
+                patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=False):
+            window = MainWindow()
+            window.settings.values["screenshot_delay"] = 3
+            window.settings.values["hide_window_for_screenshot"] = False
+            with patch("screen_recorder.app.QTimer.singleShot") as single_shot:
+                window._take_screenshot()
+                window._take_screenshot()
+                window._take_portion_screenshot()
+                self.assertEqual(single_shot.call_count, 1)
+                self.assertTrue(window._screenshot_pending)
+            window._screenshot_countdown_timer.stop()
+            window._screenshot_pending = False
+            window.close()
+            window._library_workers.waitForDone()
+
+    def test_repeated_portal_screenshot_ignores_in_flight_request(self):
+        platform = type("Platform", (), {"session_type": "wayland", "ffmpeg": None, "audio_devices": ()})()
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("screen_recorder.settings.QStandardPaths.writableLocation", return_value=directory), \
+                patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=False), \
+                patch("screen_recorder.app.detect_platform", return_value=platform), \
+                patch("screen_recorder.app.PortalScreenshotRequest") as request_cls:
+            window = MainWindow()
+            window._start_portal_screenshot(interactive=True)
+            window._start_portal_screenshot(interactive=True)
+            request_cls.assert_called_once()
+            window.close()
+            window._library_workers.waitForDone()
+
 
 if __name__ == "__main__":
     unittest.main()

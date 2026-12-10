@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QRectF
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication, QGraphicsEllipseItem, QGraphicsPathItem, QGraphicsPixmapItem,
     QGraphicsRectItem, QGraphicsTextItem,
@@ -141,6 +141,33 @@ class AnnotationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 editor.add_annotation("pixelate", QRectF(0, 0, 0, 0))
             editor.undo_stack.setClean()
+            editor.close()
+
+    def test_right_click_does_not_add_annotation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.png"
+            save_checkerboard(source)
+            editor = AnnotationEditor(source)
+            editor.tool.setCurrentText("Rectangle")
+            press = QMouseEvent(
+                QMouseEvent.Type.MouseButtonPress,
+                QPointF(10, 10),
+                QPointF(10, 10),
+                Qt.MouseButton.RightButton,
+                Qt.MouseButton.RightButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            release = QMouseEvent(
+                QMouseEvent.Type.MouseButtonRelease,
+                QPointF(30, 30),
+                QPointF(30, 30),
+                Qt.MouseButton.RightButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            editor.eventFilter(editor.view.viewport(), press)
+            editor.eventFilter(editor.view.viewport(), release)
+            self.assertEqual(len(editor.scene.items()), 1)
             editor.close()
 
 

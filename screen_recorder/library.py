@@ -168,10 +168,16 @@ def prune_cache(max_files: int = 500) -> None:
                 cache_group = parts[0] if len(parts) > 1 else "."
                 files_by_cache.setdefault(root / cache_group, []).append(path)
         for files in files_by_cache.values():
-            if len(files) <= max_files:
+            dated_files: list[tuple[int, Path]] = []
+            for path in files:
+                try:
+                    dated_files.append((path.stat().st_mtime_ns, path))
+                except OSError:
+                    continue
+            if len(dated_files) <= max_files:
                 continue
-            files.sort(key=lambda path: path.stat().st_mtime_ns)
-            for path in files[:len(files) - max_files]:
+            dated_files.sort(key=lambda entry: entry[0])
+            for _, path in dated_files[:len(dated_files) - max_files]:
                 try:
                     path.unlink()
                 except OSError:
@@ -225,8 +231,14 @@ def captures(directories: list[Path]) -> list[Path]:
         for item in directory.iterdir():
             if item.is_file() and item.suffix.lower() in SUPPORTED:
                 files_by_path.setdefault(item.resolve(), item)
-    files = list(files_by_path.values())
-    return sorted(files, key=lambda item: item.stat().st_mtime, reverse=True)
+    dated_files: list[tuple[float, Path]] = []
+    for item in files_by_path.values():
+        try:
+            dated_files.append((item.stat().st_mtime, item))
+        except OSError:
+            continue
+    dated_files.sort(key=lambda entry: entry[0], reverse=True)
+    return [item for _, item in dated_files]
 
 
 def describe(path: Path) -> str:

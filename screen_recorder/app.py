@@ -193,6 +193,9 @@ class MainWindow(QMainWindow):
         self.pause_started_at: datetime | None = None
         self.paused_seconds = 0.0
         self._screenshot_restore_window = False
+        self._screenshot_pending = False
+        self._screenshot_region: QRect | None = None
+        self._screenshot_region_physical = False
         self._screenshot_seconds_remaining = 0
         self._last_region: QRect | None = None
         self._last_region_physical = False
@@ -783,6 +786,8 @@ class MainWindow(QMainWindow):
             self._stop_recording()
 
     def _take_screenshot(self) -> None:
+        if self._screenshot_pending or self._region_selector is not None or self._portal_request is not None:
+            return
         if self.settings.values.get("screenshot_target") == "Selected portion":
             self._take_portion_screenshot()
             return
@@ -811,11 +816,12 @@ class MainWindow(QMainWindow):
         if detect_platform().session_type == "wayland":
             self._start_portal_screenshot(interactive=True)
             return
-        if self._region_selector is not None:
+        if self._region_selector is not None or self._screenshot_pending:
             return
         settings = self.settings.values
         should_hide = self.isVisible() and bool(settings.get("hide_window_for_screenshot", True))
         self._screenshot_restore_window = should_hide
+        self._screenshot_pending = True
         if should_hide:
             self.hide()
             QTimer.singleShot(200, self._open_portion_selector)
@@ -824,6 +830,7 @@ class MainWindow(QMainWindow):
 
     def _open_portion_selector(self) -> None:
         if self._region_selector is not None:
+            self._screenshot_pending = False
             return
         selector = RegionSelector()
         self._region_selector = selector
@@ -848,6 +855,7 @@ class MainWindow(QMainWindow):
 
         def on_cancelled() -> None:
             self._region_selector = None
+            self._screenshot_pending = False
             if self._screenshot_restore_window:
                 self._restore_window()
             self._screenshot_restore_window = False
@@ -860,6 +868,8 @@ class MainWindow(QMainWindow):
         selector.activateWindow()
 
     def _start_portal_screenshot(self, interactive: bool = False) -> None:
+        if self._portal_request is not None:
+            return
         self.statusBar().showMessage(
             "Select a portion or window in the desktop portal…"
             if interactive else
@@ -871,6 +881,9 @@ class MainWindow(QMainWindow):
         request.failed.connect(self._portal_screenshot_failed)
 
     def _schedule_screenshot(self, region: QRect | None, physical: bool = False) -> None:
+        if self._screenshot_pending:
+            return
+        self._screenshot_pending = True
         self._screenshot_region = region
         self._screenshot_region_physical = physical
         settings = self.settings.values
@@ -895,6 +908,7 @@ class MainWindow(QMainWindow):
             self._screenshot_countdown_timer.stop()
 
     def _capture_screenshot_now(self) -> None:
+        self._screenshot_pending = False
         self._screenshot_countdown_timer.stop()
         if detect_platform().session_type == "wayland":
             self._start_portal_screenshot(interactive=False)

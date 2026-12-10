@@ -28,6 +28,7 @@ class ProcessingDialog(QDialog):
         self.duration = self._read_duration()
         self._process: QProcess | None = None
         self._output: Path | None = None
+        self._running_duration: float | None = None
         self._cancel_requested = False
         self._progress_buffer = bytearray()
         self._stderr_buffer = bytearray()
@@ -115,24 +116,47 @@ class ProcessingDialog(QDialog):
         self.quality.setEnabled(trimming or mode == "Compress")
         self.output_format.setEnabled(mode == "Compress")
 
+    def _set_controls_enabled(self, enabled: bool) -> None:
+        self.mode.setEnabled(enabled)
+        self.run_button.setEnabled(enabled)
+        self.close_button.setText("Close" if enabled else "Cancel")
+        if enabled:
+            self._update_mode_controls(self.mode.currentText())
+        else:
+            for control in (
+                self.start_time, self.end_time, self.fast_trim,
+                self.gif_width, self.gif_fps, self.quality, self.output_format,
+            ):
+                control.setEnabled(False)
+
     def _build_command(self) -> tuple[list[str], Path]:
         mode = self.mode.currentText()
         if mode == "Trim":
-            validate_trim_times(self.start_time.text(), self.end_time.text(), self.duration)
+            start = self.start_time.text().strip()
+            end = self.end_time.text().strip()
+            validate_trim_times(start, end, self.duration)
             output = unique_path(self.source.parent, self.source.suffix.lstrip("."), f"{self.source.stem}-trimmed")
             args = build_trim_args(
-                "ffmpeg", self.source, output, self.start_time.text(),
-                self.end_time.text(), self.fast_trim.isChecked(), self.quality.currentText(),
+                "ffmpeg", self.source, output, start,
+                end, self.fast_trim.isChecked(), self.quality.currentText(),
             )
         elif mode == "Export GIF":
             start = self.start_time.text().strip()
             end = self.end_time.text().strip()
             if self.duration is None and start == "00:00:00.000" and not end:
                 start = ""
-            if (start or end) and not (start and end):
-                raise ValueError("Enter both a start and end time, or leave both empty.")
             if start and end:
                 validate_trim_times(start, end, self.duration)
+            elif start:
+                start_ms = parse_time_ms(start)
+                if self.duration is not None and start_ms >= int(self.duration * 1000):
+                    raise ValueError("Start time must be earlier than the cached video duration.")
+            elif end:
+                end_ms = parse_time_ms(end)
+                if end_ms <= 0:
+                    raise ValueError("End time must be greater than zero.")
+                if self.duration is not None and end_ms > int(self.duration * 1000):
+                    raise ValueError("End time exceeds the cached video duration.")
             output = unique_path(self.source.parent, "gif", self.source.stem)
             args = build_gif_args(
                 "ffmpeg", self.source, output, self.gif_width.currentText(),
@@ -155,6 +179,7 @@ class ProcessingDialog(QDialog):
             QMessageBox.warning(self, "Invalid processing options", str(exc))
             return
         self._cancel_requested = False
+        self._running_duration = self._operation_duration()
         self._progress_buffer.clear()
         self._stderr_buffer.clear()
         self.progress.setValue(0)
@@ -165,8 +190,7 @@ class ProcessingDialog(QDialog):
         process.finished.connect(self._finished)
         process.errorOccurred.connect(self._process_error)
         self._process = process
-        self.run_button.setEnabled(False)
-        self.close_button.setText("Cancel")
+        self._set_controls_enabled(False)
         self.status.setText("Processing…")
         process.start(args[0], args[1:])
 
@@ -175,34 +199,45 @@ class ProcessingDialog(QDialog):
             return
         detail = self._process.errorString()
         self._process = None
+        self._running_duration = None
         self._remove_partial_output()
-        self.run_button.setEnabled(True)
-        self.close_button.setText("Close")
+        self._set_controls_enabled(True)
         QMessageBox.critical(self, "Could not start processing", detail)
 
     def _read_progress(self) -> None:
         if self._process is None:
             return
         self._progress_buffer.extend(bytes(self._process.readAllStandardOutput()))
+        duration = self._running_duration if self._running_duration is not None else self._operation_duration()
         while b"\n" in self._progress_buffer:
             line, _, rest = self._progress_buffer.partition(b"\n")
             self._progress_buffer[:] = rest
             percent = progress_percent(
                 line.decode("ascii", errors="ignore").strip(),
-                self._operation_duration(),
+                duration,
             )
             if percent is not None:
                 self.progress.setValue(percent)
 
     def _operation_duration(self) -> float | None:
-        if self.mode.currentText() in {"Trim", "Export GIF"}:
+        mode = self.mode.currentText()
+        if mode in {"Trim", "Export GIF"}:
             start = self.start_time.text().strip()
             end = self.end_time.text().strip()
-            if start and end:
-                try:
-                    return (parse_time_ms(end) - parse_time_ms(start)) / 1000
-                except ValueError:
-                    return None
+            if mode == "Export GIF" and self.duration is None and start == "00:00:00.000" and not end:
+                start = ""
+            try:
+                if start and end:
+                    length = (parse_time_ms(end) - parse_time_ms(start)) / 1000
+                    return length if length > 0 else None
+                if start and self.duration is not None:
+                    length = self.duration - parse_time_ms(start) / 1000
+                    return length if length > 0 else None
+                if end:
+                    length = parse_time_ms(end) / 1000
+                    return length if length > 0 else None
+            except ValueError:
+                return None
         return self.duration
 
     def _read_error(self) -> None:
@@ -216,25 +251,23 @@ class ProcessingDialog(QDialog):
             return
         self._stderr_buffer.extend(bytes(self._process.readAllStandardError()))
         self._process = None
+        self._running_duration = None
         if self._cancel_requested:
             self._remove_partial_output()
             self.status.setText("Cancelled")
-            self.run_button.setEnabled(True)
-            self.close_button.setText("Close")
+            self._set_controls_enabled(True)
             return
         if exit_code == 0 and self._output and self._output.is_file() and self._output.stat().st_size > 0:
             output = self._output
             self.progress.setValue(100)
             self.status.setText(f"Saved {output.name}")
             self.completed.emit(str(output))
-            self.run_button.setEnabled(True)
-            self.close_button.setText("Close")
+            self._set_controls_enabled(True)
             return
         error = self._stderr_buffer.decode(errors="replace").strip()
         self._remove_partial_output()
         QMessageBox.critical(self, "Processing failed", error or f"FFmpeg exited with status {exit_code}.")
-        self.run_button.setEnabled(True)
-        self.close_button.setText("Close")
+        self._set_controls_enabled(True)
 
     def _cancel_or_close(self) -> None:
         if self._process is None:

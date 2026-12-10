@@ -638,6 +638,35 @@ class CaptureTests(unittest.TestCase):
                 ["642x482", "642x482"],
             )
 
+    def test_fullscreen_recording_uses_physical_bounds_for_mixed_dpi_screens(self):
+        class FakeProcess:
+            stdin = Mock()
+            returncode = 0
+
+            def poll(self):
+                return 0
+
+        left = Mock()
+        left.geometry.return_value = QRect(0, 0, 1000, 800)
+        left.virtualGeometry.return_value = QRect(0, 0, 2000, 800)
+        left.devicePixelRatio.return_value = 1
+        right = Mock()
+        right.geometry.return_value = QRect(1000, 0, 1001, 801)
+        right.devicePixelRatio.return_value = 2
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"DISPLAY": ":test", "XDG_SESSION_TYPE": "x11"}), \
+                patch("screen_recorder.capture.shutil.which", return_value="/usr/bin/ffmpeg"), \
+                patch("screen_recorder.capture.QGuiApplication.primaryScreen", return_value=left), \
+                patch("screen_recorder.capture.QGuiApplication.screens", return_value=[left, right]), \
+                patch("screen_recorder.capture.subprocess.Popen", side_effect=lambda args, **_kw: (Path(args[-1]).write_bytes(b"seg"), FakeProcess())[1]):
+            recorder = Recorder()
+            recorder.start(Path(directory) / "full.mkv")
+            self.assertEqual(recorder._geometry, (0, 0, 3002, 1602))
+            ACTIVE_RECORDING_SEGMENT_DIRS.discard(recorder.segment_directory.resolve())
+            import shutil
+            shutil.rmtree(recorder.segment_directory, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

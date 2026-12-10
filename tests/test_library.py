@@ -284,6 +284,22 @@ class LibraryTests(unittest.TestCase):
             self.assertIn(capture, window._library_files)
             window.close()
 
+    def test_prune_cache_and_captures_ignore_disappeared_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            existing = root / "keep.png"
+            existing.write_bytes(b"image")
+            vanished = root / "vanished.png"
+
+            with patch.object(Path, "rglob", return_value=[vanished, existing]), \
+                    patch("screen_recorder.library.cache_root", return_value=root):
+                prune_cache(max_files=1)
+            self.assertTrue(existing.exists())
+
+            with patch.object(Path, "iterdir", return_value=[vanished, existing]), \
+                    patch.object(Path, "is_file", return_value=True):
+                self.assertEqual(captures([root]), [existing])
+
 
 if __name__ == "__main__":
     unittest.main()

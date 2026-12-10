@@ -111,6 +111,24 @@ def unique_path(directory: Path, suffix: str, stem: str | None = None) -> Path:
     return candidate
 
 
+def _physical_screen_bounds(screens: list[object]) -> tuple[int, int, int, int]:
+    physical_bounds = [
+        QRect(
+            geometry.x(),
+            geometry.y(),
+            round(geometry.width() * float(screen.devicePixelRatio())),
+            round(geometry.height() * float(screen.devicePixelRatio())),
+        )
+        for screen in screens
+        for geometry in (screen.geometry(),)
+    ]
+    left = min(bounds.left() for bounds in physical_bounds)
+    top = min(bounds.top() for bounds in physical_bounds)
+    right = max(bounds.right() for bounds in physical_bounds) + 1
+    bottom = max(bounds.bottom() for bounds in physical_bounds) + 1
+    return left, top, right, bottom
+
+
 def logical_rect_to_physical(rect: QRect, screens: object) -> tuple[int, int, int, int]:
     screen_list = list(screens) if isinstance(screens, (list, tuple)) else [screens]
     if not screen_list:
@@ -133,19 +151,7 @@ def logical_rect_to_physical(rect: QRect, screens: object) -> tuple[int, int, in
     y = round(top_left_geometry.y() + (rect.y() - top_left_geometry.y()) * scale)
     width = max(16, int(rect.width() * scale) & ~1)
     height = max(16, int(rect.height() * scale) & ~1)
-    physical_bounds = [
-        QRect(
-            geometry.x(),
-            geometry.y(),
-            round(geometry.width() * float(screen.devicePixelRatio())),
-            round(geometry.height() * float(screen.devicePixelRatio())),
-        )
-        for screen, geometry in zip(screen_list, geometries)
-    ]
-    left = min(bounds.left() for bounds in physical_bounds)
-    top = min(bounds.top() for bounds in physical_bounds)
-    right = max(bounds.right() for bounds in physical_bounds) + 1
-    bottom = max(bounds.bottom() for bounds in physical_bounds) + 1
+    left, top, right, bottom = _physical_screen_bounds(screen_list)
     x = min(max(x, left), right - 16)
     y = min(max(y, top), bottom - 16)
     width = max(16, min(width, right - x)) & ~1
@@ -518,8 +524,9 @@ class Recorder:
         screen = QGuiApplication.primaryScreen()
         if screen is None:
             raise CaptureError("No primary display was detected.")
+        screens = QGuiApplication.screens()
         geometry = screen.virtualGeometry()
-        scale = screen.devicePixelRatio()
+        scale = float(screen.devicePixelRatio())
         self.output = output
         try:
             self.segment_directory = Path(
@@ -533,16 +540,25 @@ class Recorder:
         self._ffmpeg = ffmpeg
         self._display = os.environ["DISPLAY"]
         if region is None:
-            self._geometry = (
-                geometry.x(),
-                geometry.y(),
-                round(geometry.width() * scale),
-                round(geometry.height() * scale),
-            )
+            if screens and screen in screens:
+                left, top, right, bottom = _physical_screen_bounds(screens)
+                self._geometry = (
+                    left,
+                    top,
+                    max(16, (right - left) & ~1),
+                    max(16, (bottom - top) & ~1),
+                )
+            else:
+                self._geometry = (
+                    geometry.x(),
+                    geometry.y(),
+                    max(16, round(geometry.width() * scale) & ~1),
+                    max(16, round(geometry.height() * scale) & ~1),
+                )
         elif physical:
             self._geometry = physical_rect_to_capture_geometry(region)
         else:
-            self._geometry = logical_rect_to_physical(region, QGuiApplication.screens())
+            self._geometry = logical_rect_to_physical(region, screens)
         self._region = region
         self._fps = fps
         self._quality = quality
